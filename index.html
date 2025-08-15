@@ -1,0 +1,416 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Mic, Wind } from "lucide-react";
+
+/**
+ * Birthday Surprise Page for "سارینا امانی"
+ * - Soft pink background
+ * - Purple & white cake with 19 candles (detailed SVG & animated flames)
+ * - Two actions above cake: "فوت با کلیک" and "فوت با میکروفون"
+ * - Microphone permission & simple blow detection using WebAudio API
+ * - On blow: candle smoke + confetti rain (purple/pink), cake fades out
+ * - Then: Name appears and an open postcard with right/left texts
+ *
+ * Notes:
+ * - TailwindCSS for layout & utility styling
+ * - Framer Motion for animations
+ * - No external confetti lib; lightweight canvas confetti implemented here
+ */
+
+// --- Utility: Confetti Canvas Controller ---
+function useConfetti() {
+  const canvasRef = useRef(null as HTMLCanvasElement | null);
+  const rafRef = useRef(0);
+  const runningRef = useRef(false);
+
+  const launch = (durationMs = 5500) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const DPR = Math.max(1, window.devicePixelRatio || 1);
+    const resize = () => {
+      canvas.width = canvas.offsetWidth * DPR;
+      canvas.height = canvas.offsetHeight * DPR;
+      ctx.scale(DPR, DPR);
+    };
+    resize();
+
+    const colors = ["#d946ef", "#a855f7", "#f472b6", "#ec4899", "#c084fc", "#f0abfc"]; // purples/pinks
+    type Particle = {
+      x: number; y: number; r: number; w: number; h: number; vx: number; vy: number; rot: number; vr: number; color: string; shape: number;
+    };
+    const particles: Particle[] = [];
+    const W = () => canvas.clientWidth;
+    const H = () => canvas.clientHeight;
+
+    const makeParticle = (): Particle => ({
+      x: Math.random() * W(),
+      y: -20 - Math.random() * 100,
+      r: 2 + Math.random() * 6,
+      w: 6 + Math.random() * 10,
+      h: 8 + Math.random() * 14,
+      vx: -1.5 + Math.random() * 3,
+      vy: 2 + Math.random() * 2.5,
+      rot: Math.random() * Math.PI,
+      vr: -0.1 + Math.random() * 0.2,
+      color: colors[(Math.random() * colors.length) | 0],
+      shape: (Math.random() * 3) | 0, // 0 circle, 1 rect, 2 triangle
+    });
+
+    const sprinkle = (n = 180) => {
+      for (let i = 0; i < n; i++) particles.push(makeParticle());
+    };
+
+    const start = performance.now();
+    runningRef.current = true;
+    const loop = (t: number) => {
+      if (!runningRef.current) return;
+      ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
+      // spawn over time for a nice cascade
+      if (t - start < durationMs * 0.6 && Math.random() < 0.8) sprinkle(6 + (Math.random() * 6) | 0);
+
+      particles.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.02; // gravity
+        p.rot += p.vr;
+      });
+
+      // draw
+      particles.forEach((p) => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        switch (p.shape) {
+          case 0:
+            ctx.beginPath();
+            ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          case 1:
+            ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+            break;
+          default:
+            ctx.beginPath();
+            ctx.moveTo(-p.w / 2, p.h / 2);
+            ctx.lineTo(0, -p.h / 2);
+            ctx.lineTo(p.w / 2, p.h / 2);
+            ctx.closePath();
+            ctx.fill();
+        }
+        ctx.restore();
+      });
+
+      // prune
+      for (let i = particles.length - 1; i >= 0; i--) if (particles[i].y > H() + 40) particles.splice(i, 1);
+
+      rafRef.current = requestAnimationFrame(loop);
+    };
+
+    cancelAnimationFrame(rafRef.current);
+    sprinkle(220);
+    rafRef.current = requestAnimationFrame(loop);
+
+    setTimeout(() => { runningRef.current = false; cancelAnimationFrame(rafRef.current); }, durationMs + 1000);
+  };
+
+  return { canvasRef, launch };
+}
+
+// --- Candle with Animated Flame / Smoke ---
+function Candle({ lit, idx }: { lit: boolean; idx: number }) {
+  const flameId = useMemo(() => `flameGrad-${idx}-${Math.random().toString(36).slice(2)}`, [idx]);
+  return (
+    <div className="relative w-2.5 h-8 mx-[6px] flex items-end">
+      {/* wax */}
+      <div className="w-full h-7 rounded-t-sm" style={{ background: "linear-gradient(180deg,#ffffff,#f3e8ff 70%,#d8b4fe)" }} />
+      {/* wick */}
+      <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-[2px] h-2 bg-neutral-800 rounded"></div>
+
+      <svg className="absolute -top-5 left-1/2 -translate-x-1/2" width="18" height="30" viewBox="0 0 18 30">
+        <defs>
+          <radialGradient id={flameId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#fff7cc"/>
+            <stop offset="40%" stopColor="#ffd166"/>
+            <stop offset="70%" stopColor="#ff8c42"/>
+            <stop offset="100%" stopColor="#ff5a1f"/>
+          </radialGradient>
+        </defs>
+        {/* flame */}
+        <g className={lit ? "flame flicker" : "hidden"}>
+          <path d="M9 0 C13 7 12 10 9 13 C6 10 5 7 9 0 Z" fill={`url(#${flameId})`} />
+          <ellipse cx="9" cy="18" rx="2.2" ry="1.3" fill="#ffa94d" opacity="0.5" />
+        </g>
+        {/* smoke puffs when off */}
+        <g className={!lit ? "smoke" : "hidden"}>
+          <circle cx="9" cy="10" r="2" fill="#bdbdbd" opacity="0.9" />
+          <circle cx="7" cy="6" r="1.5" fill="#c7c7c7" opacity="0.8" />
+          <circle cx="10.5" cy="3.5" r="1.2" fill="#d1d1d1" opacity="0.7" />
+        </g>
+      </svg>
+      <style>{`
+        .flicker { animation: flicker 1.2s infinite; transform-origin: 50% 100%; }
+        @keyframes flicker {
+          0% { transform: translateY(0px) scale(1) rotate(-1deg); opacity: 0.92; }
+          25% { transform: translateY(-0.5px) scale(1.03) rotate(1deg); opacity: 1; }
+          50% { transform: translateY(0.4px) scale(0.97) rotate(-0.5deg); opacity: 0.95; }
+          75% { transform: translateY(-0.6px) scale(1.02) rotate(0.8deg); opacity: 1; }
+          100% { transform: translateY(0px) scale(1) rotate(-1deg); opacity: 0.92; }
+        }
+        .smoke { animation: smokeUp 2.4s ease-out forwards; }
+        @keyframes smokeUp {
+          0% { transform: translateY(0) scale(0.9); opacity: 0.9; }
+          100% { transform: translateY(-22px) scale(1.2); opacity: 0; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+// --- Cake as SVG with frosting details ---
+function Cake({ lit }: { lit: boolean }) {
+  const layers = [
+    { w: 380, h: 40, r: 22, color: "linear-gradient(180deg,#f5f3ff,#ede9fe)" },
+    { w: 330, h: 48, r: 20, color: "linear-gradient(180deg,#c4b5fd,#a78bfa)" },
+    { w: 280, h: 56, r: 18, color: "linear-gradient(180deg,#ede9fe,#f5f3ff)" },
+    { w: 230, h: 64, r: 16, color: "linear-gradient(180deg,#a78bfa,#7c3aed)" },
+  ];
+
+  return (
+    <div className="relative">
+      {/* top plate shadow */}
+      <div className="absolute -inset-x-6 -bottom-6 h-6 rounded-full bg-purple-300/40 blur-md" />
+
+      {/* candles row */}
+      <div className="flex justify-center -mb-3">
+        {Array.from({ length: 19 }).map((_, i) => (
+          <Candle key={i} lit={lit} idx={i} />
+        ))}
+      </div>
+
+      {/* layers */}
+      <div className="flex flex-col items-center">
+        {layers.map((L, i) => (
+          <div key={i} className="relative mb-2" style={{ width: L.w, height: L.h }}>
+            <div className="absolute inset-0 rounded-2xl" style={{ borderRadius: L.r, background: L.color, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.7), inset 0 -8px 24px rgba(124,58,237,0.25), 0 8px 24px rgba(124,58,237,0.2)" }} />
+            {/* frosting drips */}
+            <svg className="absolute -bottom-3 left-0" width={L.w} height="22" viewBox={`0 0 ${L.w} 22`}>
+              <path d={`M0,0 L${L.w},0 C${L.w-10},10 ${L.w-30},8 ${L.w-50},20 C${L.w-90},6 ${L.w-130},10 ${L.w-160},18 C${L.w-200},8 ${L.w-240},14 ${L.w-280},20 C${L.w-320},8 ${L.w-360},14 ${L.w-380||10},20 L0,20 Z`} fill={i % 2 === 0 ? "#ede9fe" : "#c4b5fd"} opacity={0.9} />
+            </svg>
+          </div>
+        ))}
+      </div>
+
+      {/* plate */}
+      <div className="mt-1 w-[430px] h-10 bg-gradient-to-b from-fuchsia-200 to-fuchsia-300 rounded-[32px] shadow-xl" />
+    </div>
+  );
+}
+
+// --- Microphone Blow Detection Hook ---
+function useBlowDetector(active: boolean, onBlow: () => void) {
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef(0);
+
+  useEffect(() => {
+    let audioCtx: AudioContext | null = null;
+    let analyser: AnalyserNode | null = null;
+    let data: Uint8Array | null = null;
+
+    const stop = () => {
+      cancelAnimationFrame(rafRef.current);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      if (audioCtx) {
+        audioCtx.close();
+        audioCtx = null;
+      }
+    };
+
+    const loop = () => {
+      if (!analyser || !data) return;
+      analyser.getByteTimeDomainData(data);
+      // compute approximate loudness (RMS around 128)
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i] - 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      // heuristic: strong blow ~ rms > 20 sustained
+      if (rms > 20) {
+        stop();
+        onBlow();
+        return;
+      }
+      rafRef.current = requestAnimationFrame(loop);
+    };
+
+    const start = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        streamRef.current = stream;
+        audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        const source = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 2048;
+        data = new Uint8Array(analyser.fftSize);
+        source.connect(analyser);
+        loop();
+      } catch (e) {
+        console.error(e);
+        // permission denied or error – fail quietly
+      }
+    };
+
+    if (active) start();
+    return () => stop();
+  }, [active, onBlow]);
+}
+
+export default function BirthdayForSarinaAmani() {
+  const [lit, setLit] = useState(true);
+  const [showCard, setShowCard] = useState(false);
+  const [listening, setListening] = useState(false);
+  const { canvasRef, launch } = useConfetti();
+
+  // Microphone blow detector
+  useBlowDetector(listening, () => {
+    setListening(false);
+    handleBlow();
+  });
+
+  const handleBlow = () => {
+    if (!lit) return;
+    setLit(false);
+    // After smoke anim, confetti & transition to card
+    setTimeout(() => launch(6000), 400);
+    setTimeout(() => setShowCard(true), 2000);
+  };
+
+  return (
+    <div dir="rtl" className="min-h-screen w-full relative overflow-hidden" style={{ background: "linear-gradient(180deg,#ffe4ef,#ffeaf4 40%,#ffeaf6)" }}>
+      {/* confetti canvas */}
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 w-full h-full"/>
+
+      <div className="relative z-10 max-w-5xl mx-auto px-4 py-10">
+        <AnimatePresence mode="wait">
+          {!showCard ? (
+            <motion.div
+              key="cake-phase"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.6 }}
+              className="flex flex-col items-center"
+            >
+              {/* Controls */}
+              <div className="mb-6 flex items-center gap-3">
+                <button
+                  onClick={handleBlow}
+                  className="flex items-center gap-2 px-4 py-2 rounded-2xl shadow-lg bg-gradient-to-r from-fuchsia-500 to-purple-600 text-white hover:scale-[1.03] active:scale-95 transition-all"
+                >
+                  <Wind className="w-5 h-5" /> فوت با کلیک
+                </button>
+
+                <button
+                  onClick={() => setListening((v) => !v)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-2xl shadow-lg text-white transition-all ${listening ? "bg-rose-600" : "bg-gradient-to-r from-rose-400 to-fuchsia-500 hover:scale-[1.03] active:scale-95"}`}
+                >
+                  <Mic className="w-5 h-5" /> {listening ? "در حال گوش دادن... فوت کن" : "فوت با میکروفون"}
+                </button>
+              </div>
+
+              {/* Cake */}
+              <motion.div initial={{ scale: 0.96 }} animate={{ scale: 1 }} transition={{ duration: 0.6 }}>
+                <Cake lit={lit} />
+              </motion.div>
+
+              {/* Hint text */}
+              <div className="mt-4 text-sm text-fuchsia-700/80">روی جزئیات کیک و شعله‌ها حسابی کار شده ✨ — {lit ? "شمع‌ها روشن‌اند" : "شمع‌ها خاموش شدند"}</div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="card-phase"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.7 }}
+              className="flex flex-col items-center"
+            >
+              {/* Name */}
+              <motion.h1
+                initial={{ y: -20, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                transition={{ delay: 0.2, duration: 0.6 }}
+                className="text-3xl md:text-4xl font-extrabold text-fuchsia-700 drop-shadow-sm tracking-tight mb-6"
+              >
+                سارینا امانی
+              </motion.h1>
+
+              {/* Postcard */}
+              <div className="relative w-full max-w-3xl">
+                <div className="absolute -top-8 left-1/2 -translate-x-1/2 text-fuchsia-600 text-sm">— کارت پستال تولد —</div>
+                <motion.div
+                  initial={{ rotateX: -12, opacity: 0 }}
+                  animate={{ rotateX: 0, opacity: 1 }}
+                  transition={{ duration: 0.8 }}
+                  className="grid grid-cols-2 rounded-2xl shadow-2xl bg-white overflow-hidden"
+                  style={{
+                    background: "linear-gradient(180deg,#ffffff,#fff9ff)",
+                  }}
+                >
+                  {/* Left Page */}
+                  <div className="p-6 md:p-8 bg-gradient-to-br from-purple-50 to-fuchsia-50 relative">
+                    <div className="absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-purple-300/60 to-transparent" />
+                    <p className="leading-9 text-[17px] md:text-[18px] text-purple-900/90">
+                      تولدت مبارک امیدوارم بهترین ها برات رقم بخوره و تمام آرزو هات خاطره بشن
+                    </p>
+                  </div>
+
+                  {/* Right Page */}
+                  <div className="p-6 md:p-8 relative">
+                    {/* center fold shadow */}
+                    <div className="absolute inset-y-0 left-0 w-[2px] bg-gradient-to-b from-transparent via-neutral-300 to-transparent shadow-[inset_8px_0_16px_rgba(0,0,0,0.15)]" />
+                    <p className="leading-9 text-[17px] md:text-[18px] text-purple-900/90 whitespace-pre-line">
+                      {`یک جهان قاصدک ناز به راهت باشد\nبوی گل، نذر قشنگی نگاهت باشد\nو خداوند شب و روز و تمام لحظات\nبا همه قدرت خود پشت و پناهت باشد\nتولدت مبارک`}
+                    </p>
+                  </div>
+                </motion.div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Floating subtle bokeh */}
+      <div className="pointer-events-none absolute inset-0">
+        {Array.from({ length: 18 }).map((_, i) => (
+          <span
+            key={i}
+            className="absolute rounded-full opacity-30 blur-2xl"
+            style={{
+              left: `${Math.random() * 100}%`,
+              top: `${Math.random() * 100}%`,
+              width: 80 + Math.random() * 160,
+              height: 80 + Math.random() * 160,
+              background: i % 2 ? "#f5c2e7" : "#e9d5ff",
+              animation: `float ${12 + Math.random() * 10}s ease-in-out ${-Math.random() * 8}s infinite`,
+            }}
+          />
+        ))}
+      </div>
+
+      <style>{`
+        @keyframes float {
+          0%, 100% { transform: translateY(0) }
+          50% { transform: translateY(-20px) }
+        }
+      `}</style>
+    </div>
+  );
+}
